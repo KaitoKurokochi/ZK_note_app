@@ -11,6 +11,7 @@
   --t-obs: #2f855a;
   --t-task: #b7791f;
   --t-other: #6b7280;
+  --t-totell: #8250df;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -73,6 +74,9 @@ details > summary .meta { font-weight: 400; margin-left: auto; }
 .note[data-type="伝えたこと"] { border-left-color: var(--t-told); }
 .note[data-type="様子・気づき"] { border-left-color: var(--t-obs); }
 .note[data-type="課題・次回"] { border-left-color: var(--t-task); }
+.note[data-type="伝えたいこと"] { border-left-color: var(--t-totell); }
+.badge { display: inline-block; font-size: 11px; font-weight: 600; color: #fff; background: var(--t-totell);
+  border-radius: 999px; padding: 1px 8px; vertical-align: 2px; }
 .note .head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--sub); }
 .note .body { white-space: pre-wrap; margin-top: 4px; }
 .tag { font-weight: 600; }

@@ -1,6 +1,9 @@
 'use strict';
 
-const NOTE_TYPES = ['伝えたこと', '様子・気づき', '課題・次回', 'その他'];
+const TO_TELL_TYPE = '伝えたいこと';
+const TOLD_TYPE = '伝えたこと';
+const HISTORY_NOTE_TYPES = [TOLD_TYPE, '様子・気づき', '課題・次回', 'その他'];
+const NOTE_TYPES = [TOLD_TYPE, TO_TELL_TYPE, ...HISTORY_NOTE_TYPES.slice(1)];
 const GRADES = ['1', '2', '3'];
 const POSITIONS = ['投手', '捕手', '一塁手', '二塁手', '三塁手', '遊撃手', '外野手', 'マネージャー'];
 const HANDS = ['右', '左', '両'];
@@ -115,16 +118,32 @@ function sortNotesNewestFirst(notes) {
     || String(b.created_at).localeCompare(String(a.created_at)));
 }
 
-function notesOfPlayer(notes, playerId, type = 'all') {
+const isToTell = (n) => n.type === TO_TELL_TYPE;
+
+function historyNotesOfPlayer(notes, playerId, type = 'all') {
   return sortNotesNewestFirst(notes.filter((n) =>
-    n.player_id === playerId && (type === 'all' || n.type === type)));
+    n.player_id === playerId && !isToTell(n) && (type === 'all' || n.type === type)));
 }
 
-function latestNoteByPlayer(notes) {
+function toTellNotesOfPlayer(notes, playerId) {
+  return notes.filter((n) => n.player_id === playerId && isToTell(n))
+    .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+}
+
+function latestHistoryNoteByPlayer(notes) {
   const map = new Map();
-  for (const n of sortNotesNewestFirst(notes)) if (!map.has(n.player_id)) map.set(n.player_id, n);
+  for (const n of sortNotesNewestFirst(notes.filter((x) => !isToTell(x)))) if (!map.has(n.player_id)) map.set(n.player_id, n);
   return map;
 }
+
+function countToTellByPlayer(notes) {
+  const map = new Map();
+  for (const n of notes) if (isToTell(n)) map.set(n.player_id, (map.get(n.player_id) || 0) + 1);
+  return map;
+}
+
+/** A delivered to-tell item becomes a 伝えたこと record dated the day it was told. */
+const markToTellAsTold = (note) => ({ ...note, type: TOLD_TYPE, date: todayLocal() });
 
 function formatHand(throws, bats) {
   if (!throws && !bats) return '';
@@ -214,7 +233,8 @@ const formToObject = (form) => Object.fromEntries(new FormData(form).entries());
 function renderPlayerList() {
   const { query, grade } = state.listFilter;
   const players = filterPlayers(sortPlayers(state.players), state.listFilter);
-  const latest = latestNoteByPlayer(state.notes);
+  const latest = latestHistoryNoteByPlayer(state.notes);
+  const toTellCounts = countToTellByPlayer(state.notes);
   const demoBanner = isRemoteConfigured(loadConfig()) ? ''
     : `<div class="banner">デモモードです（この端末にだけ保存）。<a href="#/settings"><u>設定</u></a>でスプレッドシートと接続できます。</div>`;
 
@@ -228,10 +248,11 @@ function renderPlayerList() {
     <div class="stack">
       ${players.length ? players.map((p) => {
         const last = latest.get(p.id);
+        const toTell = toTellCounts.get(p.id);
         return `<a class="card player-row" href="#/player/${esc(p.id)}">
           <div class="num">${esc(p.number || '–')}</div>
           <div class="main">
-            <div class="name">${esc(p.name)}</div>
+            <div class="name">${esc(p.name)}${toTell ? ` <span class="badge">伝えたい ${toTell}</span>` : ''}</div>
             <div class="meta">${[p.grade && `${p.grade}年`, p.position, formatHand(p.throws, p.bats)].filter(Boolean).map(esc).join(' · ')}</div>
             ${last ? `<div class="meta ellipsis">${esc(last.date)}｜${esc(last.content)}</div>` : ''}
           </div></a>`;
@@ -254,7 +275,8 @@ function renderPlayerList() {
 function renderPlayerDetail(id) {
   const p = state.players.find((x) => x.id === id);
   if (!p) { $app.innerHTML = '<div class="empty">選手が見つかりません</div>'; return; }
-  const notes = notesOfPlayer(state.notes, id, state.noteTypeFilter);
+  const notes = historyNotesOfPlayer(state.notes, id, state.noteTypeFilter);
+  const toTell = toTellNotesOfPlayer(state.notes, id);
   const editing = state.notes.find((n) => n.id === state.editingNoteId) || null;
   const details = [
     ['ポジション', p.position], ['投打', formatHand(p.throws, p.bats)],
@@ -276,13 +298,27 @@ function renderPlayerDetail(id) {
       </div>
     </details>
 
+    <h2>伝えたいこと（${toTell.length}）</h2>
+    <div class="stack">
+      ${toTell.length ? toTell.map((n) => `
+        <div class="card note" data-type="${esc(n.type)}">
+          <div class="body">${esc(n.content)}</div>
+          <div class="row" style="margin-top:8px">
+            <span class="meta">${esc(n.date)} 記録</span>
+            <span><button class="btn small" data-edit="${esc(n.id)}">編集</button>
+            <button class="btn small danger" data-del="${esc(n.id)}">削除</button>
+            <button class="btn small primary" data-told="${esc(n.id)}">伝えた ✓</button></span>
+          </div>
+        </div>`).join('') : '<div class="meta">次に伝えたいことはありません。下のフォームで種類「伝えたいこと」を選んで追加できます</div>'}
+    </div>
+
     <h2>${editing ? 'メモを編集' : 'メモを追加'}</h2>
     <form id="note-form" class="card stack">
       <div class="grid2">
         <div><label for="n-date">日付</label><input id="n-date" name="date" type="date" value="${esc(editing?.date || todayLocal())}" required></div>
         <div><label for="n-type">種類</label><select id="n-type" name="type">${options(NOTE_TYPES, editing?.type || NOTE_TYPES[0])}</select></div>
       </div>
-      <div><label for="n-content">内容</label><textarea id="n-content" name="content" required placeholder="伝えたこと、様子、次回の課題など">${esc(editing?.content || '')}</textarea></div>
+      <div><label for="n-content">内容</label><textarea id="n-content" name="content" required placeholder="伝えたこと、次に伝えたいこと、様子、課題など">${esc(editing?.content || '')}</textarea></div>
       <div class="row">
         ${editing ? '<button type="button" class="btn" id="cancel-edit">キャンセル</button>' : '<span></span>'}
         <button class="btn primary" type="submit">${editing ? '更新' : '保存'}</button>
@@ -291,7 +327,7 @@ function renderPlayerDetail(id) {
 
     <h2>メモ履歴（${notes.length}）</h2>
     <div class="chips">
-      ${['all', ...NOTE_TYPES].map((t) => `<button class="chip" data-type="${esc(t)}" aria-pressed="${t === state.noteTypeFilter}">${t === 'all' ? 'すべて' : esc(t)}</button>`).join('')}
+      ${['all', ...HISTORY_NOTE_TYPES].map((t) => `<button class="chip" data-type="${esc(t)}" aria-pressed="${t === state.noteTypeFilter}">${t === 'all' ? 'すべて' : esc(t)}</button>`).join('')}
     </div>
     <div class="stack">
       ${notes.length ? notes.map((n) => `
@@ -320,8 +356,18 @@ function renderPlayerDetail(id) {
   $app.querySelectorAll('[data-type]').forEach((b) => b.tagName === 'BUTTON' && b.addEventListener('click', () => {
     state.noteTypeFilter = b.dataset.type; renderPlayerDetail(id);
   }));
+  $app.querySelectorAll('[data-told]').forEach((b) => b.addEventListener('click', async () => {
+    const note = state.notes.find((n) => n.id === b.dataset.told);
+    if (!note) return;
+    b.disabled = true;
+    try {
+      await saveNote(markToTellAsTold(note));
+      showToast('「伝えたこと」に移しました');
+      renderPlayerDetail(id);
+    } catch { b.disabled = false; }
+  }));
   $app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
-    state.editingNoteId = b.dataset.edit; renderPlayerDetail(id); window.scrollTo({ top: 0, behavior: 'smooth' });
+    state.editingNoteId = b.dataset.edit; renderPlayerDetail(id); document.getElementById('note-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }));
   $app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('このメモを削除しますか？')) return;
